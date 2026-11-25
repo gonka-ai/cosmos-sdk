@@ -53,6 +53,11 @@ func (mock TxSearchMock) Block(ctx context.Context, height *int64) (*coretypes.R
 	return &coretypes.ResultBlock{Block: &cmttypes.Block{}}, nil
 }
 
+func (mock TxSearchMock) Header(ctx context.Context, height *int64) (*coretypes.ResultHeader, error) {
+	// any non nil Header needs to be returned. used to get time value
+	return &coretypes.ResultHeader{Header: &cmttypes.Header{}}, nil
+}
+
 func TestGetPaginatedVotes(t *testing.T) {
 	encCfg := moduletestutil.MakeTestEncodingConfig(gov.AppModuleBasic{})
 

@@ -205,6 +205,11 @@ func (app *BaseApp) Query(_ context.Context, req *abci.RequestQuery) (resp *abci
 		return sdkerrors.QueryResult(errorsmod.Wrap(sdkerrors.ErrInvalidRequest, "can't route a broadcast tx message"), app.trace), nil
 	}
 
+	if _, ok := cometBFTSearchMethods[req.Path]; ok {
+		return sdkerrors.QueryResult(errorsmod.Wrapf(sdkerrors.ErrUnknownRequest,
+			"%s is served over gRPC and REST only", req.Path), app.trace), nil
+	}
+
 	// handle gRPC routes first rather than calling splitPath because '/' characters
 	// are used as part of gRPC paths
 	if grpcHandler := app.grpcQueryRouter.Route(req.Path); grpcHandler != nil {
@@ -1136,6 +1141,18 @@ func handleQueryP2P(app *BaseApp, path []string) *abci.ResponseQuery {
 	}
 
 	return resp
+}
+
+// cometBFTSearchMethods are tx service methods that search the CometBFT tx
+// index or load whole blocks through CometBFT RPC. An ABCI query runs under
+// CometBFT's lock on the application connection, which consensus shares, so
+// these are served over gRPC and REST only. Single-object CometBFT lookups
+// (the tendermint service: one block, one validator set) stay available over
+// ABCI because the SDK client and CLI call them that way.
+var cometBFTSearchMethods = map[string]struct{}{
+	"/cosmos.tx.v1beta1.Service/GetTx":           {},
+	"/cosmos.tx.v1beta1.Service/GetTxsEvent":     {},
+	"/cosmos.tx.v1beta1.Service/GetBlockWithTxs": {},
 }
 
 // SplitABCIQueryPath splits a string path using the delimiter '/'.

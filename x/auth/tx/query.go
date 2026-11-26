@@ -152,7 +152,7 @@ func blockTime(ctx context.Context, node client.CometRPC, height int64) (time.Ti
 			return time.Time{}, err
 		}
 		if res == nil || res.Header == nil {
-			return time.Time{}, fmt.Errorf("block header at height %d not found", height)
+			return time.Time{}, fmt.Errorf("block header at height %d is not available", height)
 		}
 		return res.Header.Time, nil
 	}
@@ -162,7 +162,7 @@ func blockTime(ctx context.Context, node client.CometRPC, height int64) (time.Ti
 		return time.Time{}, err
 	}
 	if res == nil || res.Block == nil {
-		return time.Time{}, fmt.Errorf("block at height %d not found", height)
+		return time.Time{}, fmt.Errorf("block at height %d is not available", height)
 	}
 	return res.Block.Time, nil
 }

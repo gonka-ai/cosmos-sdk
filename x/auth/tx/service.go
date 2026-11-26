@@ -152,8 +152,20 @@ func (s txServer) GetBlockWithTxs(ctx context.Context, req *txtypes.GetBlockWith
 	}
 
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	currentHeight := sdkCtx.BlockHeight()
+	logger := sdkCtx.Logger()
+	return s.getBlockWithTxs(ctx, req, sdkCtx.BlockHeight(), func(err error) {
+		logger.Error("failed to decode tx", "error", err)
+	})
+}
 
+// getBlockWithTxs serves GetBlockWithTxs for a node whose latest height is
+// currentHeight; logDecodeErr receives txs that fail to decode (they are skipped).
+func (s txServer) getBlockWithTxs(
+	ctx context.Context,
+	req *txtypes.GetBlockWithTxsRequest,
+	currentHeight int64,
+	logDecodeErr func(error),
+) (*txtypes.GetBlockWithTxsResponse, error) {
 	if req.Height < 1 || req.Height > currentHeight {
 		return nil, sdkerrors.ErrInvalidHeight.Wrapf("requested height %d but height must not be less than 1 "+
 			"or greater than the current height %d", req.Height, currentHeight)
@@ -200,13 +212,13 @@ func (s txServer) GetBlockWithTxs(ctx context.Context, req *txtypes.GetBlockWith
 	if req.Pagination != nil && req.Pagination.Reverse {
 		for i, count := offset, uint64(0); i > 0 && count != limit; i, count = i-1, count+1 {
 			if err = decodeTxAt(i); err != nil {
-				sdkCtx.Logger().Error("failed to decode tx", "error", err)
+				logDecodeErr(err)
 			}
 		}
 	} else {
 		for i, count := offset, uint64(0); i < blockTxsLn && count != limit; i, count = i+1, count+1 {
 			if err = decodeTxAt(i); err != nil {
-				sdkCtx.Logger().Error("failed to decode tx", "error", err)
+				logDecodeErr(err)
 			}
 		}
 	}

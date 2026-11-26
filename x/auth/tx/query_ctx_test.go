@@ -11,6 +11,8 @@ import (
 	coretypes "github.com/cometbft/cometbft/rpc/core/types"
 	cmttypes "github.com/cometbft/cometbft/types"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/cosmos/cosmos-sdk/client"
 	"github.com/cosmos/cosmos-sdk/codec"
@@ -166,11 +168,23 @@ func TestGetTxsEventMissingHeaderIsAnError(t *testing.T) {
 	node := &headerNode{searchNode: base}
 
 	_, err := txServer(node, txConfig).GetTxsEvent(requestCtx(), &txtypes.GetTxsEventRequest{Query: "tx.height>0", Limit: 100})
-	require.ErrorContains(t, err, "height 7 not found")
+	require.ErrorContains(t, err, "height 7 is not available")
 
 	// Same without Header: used to dereference a nil block.
 	_, err = txServer(base, txConfig).GetTxsEvent(requestCtx(), &txtypes.GetTxsEventRequest{Query: "tx.height>0", Limit: 100})
-	require.ErrorContains(t, err, "height 7 not found")
+	require.ErrorContains(t, err, "height 7 is not available")
+}
+
+// A tx whose block header is gone (pruned) is an error, not "tx not found":
+// the tx is in the index.
+func TestGetTxMissingHeaderIsNotNotFound(t *testing.T) {
+	base, txConfig := newSearchNode(t)
+	delete(base.times, 5)
+	node := &headerNode{searchNode: base}
+
+	_, err := txServer(node, txConfig).GetTx(requestCtx(), &txtypes.GetTxRequest{Hash: hex.EncodeToString(base.txs[0].Hash)})
+	require.ErrorContains(t, err, "height 5 is not available")
+	require.NotEqual(t, codes.NotFound, status.Code(err))
 }
 
 func TestGetTxReadsHeaderWithRequestContext(t *testing.T) {

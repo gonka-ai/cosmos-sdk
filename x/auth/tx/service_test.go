@@ -2,6 +2,7 @@ package tx_test
 
 import (
 	"context"
+	"runtime"
 	"testing"
 	"time"
 
@@ -32,9 +33,11 @@ func (c blockClient) Block(_ context.Context, _ *int64) (*coretypes.ResultBlock,
 }
 
 // Test flow:
-// 1. Build a tx server backed by a fake node that serves a block with two txs.
-// 2. Call GetBlockWithTxs with a pagination limit of 1<<40.
-// 3. Check the call returns within a second without error and the result holds only the block's txs.
+//  1. Build a tx server backed by a fake node that serves a block with 150 txs.
+//  2. Call GetBlockWithTxs with a pagination limit of 1<<40.
+//  3. Check the call returns within a second without error, allocates in
+//     proportion to the block (not the limit) and returns all 150 txs, as a
+//     limit above the block's size always did.
 func TestGetBlockWithTxsHugeLimit(t *testing.T) {
 	interfaceRegistry := testutil.CodecOptions{}.NewInterfaceRegistry()
 	std.RegisterInterfaces(interfaceRegistry)
@@ -42,7 +45,11 @@ func TestGetBlockWithTxsHugeLimit(t *testing.T) {
 
 	txBytes, err := txConfig.TxEncoder()(txConfig.NewTxBuilder().GetTx())
 	require.NoError(t, err)
-	block := &cmttypes.Block{Data: cmttypes.Data{Txs: cmttypes.Txs{txBytes, txBytes}}}
+	txs := make(cmttypes.Txs, 150)
+	for i := range txs {
+		txs[i] = txBytes
+	}
+	block := &cmttypes.Block{Data: cmttypes.Data{Txs: txs}}
 
 	clientCtx := client.Context{}.WithTxConfig(txConfig).WithClient(blockClient{block: block})
 	srv := tx.NewTxServer(clientCtx, nil, interfaceRegistry)
@@ -50,6 +57,8 @@ func TestGetBlockWithTxsHugeLimit(t *testing.T) {
 
 	done := make(chan struct{})
 	var res *txtypes.GetBlockWithTxsResponse
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
 	go func() {
 		defer close(done)
 		res, err = srv.GetBlockWithTxs(ctx, &txtypes.GetBlockWithTxsRequest{
@@ -62,7 +71,16 @@ func TestGetBlockWithTxsHugeLimit(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for GetBlockWithTxs to return")
 	}
+	runtime.ReadMemStats(&after)
 	require.NoError(t, err)
-	require.Len(t, res.Txs, 2)
-	require.Equal(t, uint64(2), res.Pagination.Total)
+	require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(64<<20), "allocation grows with the limit")
+	require.Len(t, res.Txs, 150)
+	require.Equal(t, uint64(150), res.Pagination.Total)
+
+	// A small limit still pages as before.
+	res, err = srv.GetBlockWithTxs(ctx, &txtypes.GetBlockWithTxsRequest{
+		Height: 1, Pagination: &query.PageRequest{Offset: 140, Limit: 20},
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Txs, 10)
 }

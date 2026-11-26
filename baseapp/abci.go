@@ -1144,13 +1144,13 @@ func handleQueryP2P(app *BaseApp, path []string) *abci.ResponseQuery {
 }
 
 // cometBFTSearchMethods are tx service methods that search the CometBFT tx
-// index or load whole blocks through CometBFT RPC. An ABCI query runs under
-// CometBFT's lock on the application connection, which consensus shares, so
-// these are served over gRPC and REST only. Single-object CometBFT lookups
-// (the tendermint service: one block, one validator set) stay available over
-// ABCI because the SDK client and CLI call them that way.
+// index or decode every tx of a block through CometBFT RPC. An ABCI query runs
+// under CometBFT's lock on the application connection, which consensus shares,
+// so these are served over gRPC and REST only. Single-object lookups stay
+// available over ABCI because clients call them that way when gRPC is
+// unreachable: GetTx (one tx by hash plus its header) and the tendermint
+// service (one block, one validator set; SDK client, CLI, testutil/network).
 var cometBFTSearchMethods = map[string]struct{}{
-	"/cosmos.tx.v1beta1.Service/GetTx":           {},
 	"/cosmos.tx.v1beta1.Service/GetTxsEvent":     {},
 	"/cosmos.tx.v1beta1.Service/GetBlockWithTxs": {},
 }

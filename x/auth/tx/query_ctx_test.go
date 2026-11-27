@@ -34,6 +34,7 @@ type searchNode struct {
 	mu         sync.Mutex
 	ctxs       []context.Context
 	blockCalls []int64
+	txProves   []bool
 }
 
 func (n *searchNode) record(ctx context.Context) {
@@ -47,8 +48,11 @@ func (n *searchNode) TxSearch(ctx context.Context, _ string, _ bool, _, _ *int, 
 	return &coretypes.ResultTxSearch{Txs: n.txs, TotalCount: len(n.txs)}, nil
 }
 
-func (n *searchNode) Tx(ctx context.Context, _ []byte, _ bool) (*coretypes.ResultTx, error) {
+func (n *searchNode) Tx(ctx context.Context, _ []byte, prove bool) (*coretypes.ResultTx, error) {
 	n.record(ctx)
+	n.mu.Lock()
+	n.txProves = append(n.txProves, prove)
+	n.mu.Unlock()
 	return n.txs[0], nil
 }
 
@@ -196,6 +200,7 @@ func TestGetTxReadsHeaderWithRequestContext(t *testing.T) {
 	require.Equal(t, "2026-11-23T11:00:00Z", res.TxResponse.Timestamp)
 	require.Empty(t, base.blockCalls)
 	require.Equal(t, []int64{5}, node.headerCalls)
+	require.Equal(t, []bool{false}, base.txProves, "prove=true loads the whole block for a proof GetTx never returns")
 	requireRequestCtx(t, base.ctxs)
 }
 

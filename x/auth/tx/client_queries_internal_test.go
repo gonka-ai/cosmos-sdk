@@ -10,6 +10,12 @@ import (
 
 	errorsmod "cosmossdk.io/errors"
 
+	"github.com/cosmos/cosmos-sdk/codec"
+	codectestutil "github.com/cosmos/cosmos-sdk/codec/testutil"
+	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
+	"github.com/cosmos/cosmos-sdk/std"
+	"github.com/cosmos/cosmos-sdk/testutil/testdata"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 )
 
@@ -34,4 +40,40 @@ func TestABCIQueryErrorMatchesABCIRoute(t *testing.T) {
 		require.Equal(t, tc.code, grpcstatus.Code(got), tc.in.Error())
 		require.Equal(t, tc.msg, grpcstatus.Convert(got).Message(), tc.in.Error())
 	}
+}
+
+// isUnknownTypeURL matches error text. Pin it to the errors the codec returns
+// today, so a reworded upstream message fails here instead of silently
+// turning an unknown-type error into a skipped tx.
+func TestIsUnknownTypeURLMatchesCodecErrors(t *testing.T) {
+	full := codectestutil.CodecOptions{}.NewInterfaceRegistry()
+	std.RegisterInterfaces(full)
+	testdata.RegisterInterfaces(full)
+	fullConfig := NewTxConfig(codec.NewProtoCodec(full), DefaultSignModes)
+	b := fullConfig.NewTxBuilder()
+	require.NoError(t, b.SetMsgs(&testdata.TestMsg{Signers: []string{"cosmos1qypqxpq9qcrsszg2pvxq6rs0zqg3yyc5lzv7xu"}}))
+	txBytes, err := fullConfig.TxEncoder()(b.GetTx())
+	require.NoError(t, err)
+
+	bare := codectestutil.CodecOptions{}.NewInterfaceRegistry()
+	std.RegisterInterfaces(bare)
+	decode := NewTxConfig(codec.NewProtoCodec(bare), DefaultSignModes).TxDecoder()
+
+	// The decoder's error for a message type the registry lacks.
+	_, err = decode(txBytes)
+	require.Error(t, err)
+	require.True(t, isUnknownTypeURL(err), err.Error())
+
+	// The registry's error for a known type URL that is not an sdk.Msg.
+	dog, err := codectypes.NewAnyWithValue(&testdata.Dog{Name: "rex"})
+	require.NoError(t, err)
+	var msg sdk.Msg
+	err = full.UnpackAny(&codectypes.Any{TypeUrl: dog.TypeUrl, Value: dog.Value}, &msg) // as decoded, no cached value
+	require.Error(t, err)
+	require.True(t, isUnknownTypeURL(err), err.Error())
+
+	// Garbage bytes are not an unknown type: the caller skips that tx.
+	_, err = decode([]byte{0xff, 0x01, 0x02})
+	require.Error(t, err)
+	require.False(t, isUnknownTypeURL(err), err.Error())
 }

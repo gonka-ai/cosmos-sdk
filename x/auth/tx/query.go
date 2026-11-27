@@ -84,9 +84,9 @@ func QueryTxWithContext(ctx context.Context, clientCtx client.Context, hashHexSt
 		return nil, err
 	}
 
-	// TODO: this may not always need to be proven
-	// https://github.com/cosmos/cosmos-sdk/issues/6807
-	resTx, err := node.Tx(ctx, hash, true)
+	// The response carries no proof, and prove=true makes CometBFT load the
+	// whole block (https://github.com/cosmos/cosmos-sdk/issues/6807).
+	resTx, err := node.Tx(ctx, hash, false)
 	if err != nil {
 		return nil, err
 	}

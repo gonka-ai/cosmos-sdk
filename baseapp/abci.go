@@ -1090,6 +1090,15 @@ func handleQueryApp(app *BaseApp, path []string, req *abci.RequestQuery) *abci.R
 }
 
 func handleQueryStore(app *BaseApp, path []string, req abci.RequestQuery) *abci.ResponseQuery {
+	// store/<name>/subspace returns every key under a prefix from the live
+	// store, with no gas meter, built in memory, under the ABCI lock shared
+	// with consensus. Nothing in Gonka uses it, so it is not served at all.
+	// Use the module's gRPC queries, which are paginated and gas-metered.
+	if len(path) >= 3 && path[2] == "subspace" {
+		return sdkerrors.QueryResult(errorsmod.Wrap(sdkerrors.ErrUnknownRequest,
+			"store subspace queries are not supported"), app.trace)
+	}
+
 	// "/store" prefix for store queries
 	queryable, ok := app.cms.(storetypes.Queryable)
 	if !ok {

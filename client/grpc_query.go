@@ -83,6 +83,20 @@ func (ctx Context) Invoke(grpcCtx gocontext.Context, method string, req, reply a
 		ctx = ctx.WithHeight(height)
 	}
 
+	// Case 2-3. A method the application does not serve over ABCI: run it here
+	// with the context's CometBFT client.
+	if serve, ok := clientSideQueries[method]; ok {
+		height, err := serve(grpcCtx, ctx, req, reply)
+		if err != nil {
+			return err
+		}
+		setHeightHeader(height, opts)
+		if ctx.InterfaceRegistry != nil {
+			return types.UnpackInterfaces(reply, ctx.InterfaceRegistry)
+		}
+		return nil
+	}
+
 	abciReq := abci.RequestQuery{
 		Path:   method,
 		Data:   reqBz,
@@ -104,7 +118,17 @@ func (ctx Context) Invoke(grpcCtx gocontext.Context, method string, req, reply a
 	// We then parse all the call options, if the call option is a
 	// HeaderCallOption, then we manually set the value of that header to the
 	// metadata.
-	md = metadata.Pairs(grpctypes.GRPCBlockHeightHeader, strconv.FormatInt(res.Height, 10))
+	setHeightHeader(res.Height, opts)
+
+	if ctx.InterfaceRegistry != nil {
+		return types.UnpackInterfaces(reply, ctx.InterfaceRegistry)
+	}
+
+	return nil
+}
+
+func setHeightHeader(height int64, opts []grpc.CallOption) {
+	md := metadata.Pairs(grpctypes.GRPCBlockHeightHeader, strconv.FormatInt(height, 10))
 	for _, callOpt := range opts {
 		header, ok := callOpt.(grpc.HeaderCallOption)
 		if !ok {
@@ -113,12 +137,24 @@ func (ctx Context) Invoke(grpcCtx gocontext.Context, method string, req, reply a
 
 		*header.HeaderAddr = md
 	}
+}
 
-	if ctx.InterfaceRegistry != nil {
-		return types.UnpackInterfaces(reply, ctx.InterfaceRegistry)
-	}
+// ClientSideQuery serves a query method in the client, through clientCtx's
+// CometBFT client, for a method the application does not serve as an ABCI
+// query. clientCtx.Height is the requested height (0 = latest). It fills
+// reply and returns the height the answer is for, or an error carrying the
+// gRPC code the caller would have seen from the ABCI route.
+type ClientSideQuery func(ctx gocontext.Context, clientCtx Context, req, reply any) (height int64, err error)
 
-	return nil
+// clientSideQueries is written only by RegisterClientSideQuery from package
+// init functions, and read-only afterwards.
+var clientSideQueries = map[string]ClientSideQuery{}
+
+// RegisterClientSideQuery makes Invoke serve method with serve when the context
+// has no gRPC client, instead of sending it as an ABCI query. Call it from an
+// init function.
+func RegisterClientSideQuery(method string, serve ClientSideQuery) {
+	clientSideQueries[method] = serve
 }
 
 // NewStream implements the grpc ClientConn.NewStream method

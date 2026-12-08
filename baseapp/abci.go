@@ -82,6 +82,7 @@ func (app *BaseApp) InitChain(req *abci.RequestInitChain) (*abci.ResponseInitCha
 		// the height needs to reflect the true block height.
 		initHeader.Height = req.InitialHeight
 		app.checkState.SetContext(app.checkState.Context().WithBlockHeader(initHeader).
+			WithIsInitialBlock(true).
 			WithHeaderInfo(coreheader.Info{
 				ChainID: req.ChainId,
 				Height:  req.InitialHeight,
@@ -203,6 +204,11 @@ func (app *BaseApp) Query(_ context.Context, req *abci.RequestQuery) (resp *abci
 
 	if req.Path == QueryPathBroadcastTx {
 		return sdkerrors.QueryResult(errorsmod.Wrap(sdkerrors.ErrInvalidRequest, "can't route a broadcast tx message"), app.trace), nil
+	}
+
+	if _, ok := cometBFTSearchMethods[req.Path]; ok {
+		return sdkerrors.QueryResult(errorsmod.Wrapf(sdkerrors.ErrUnknownRequest,
+			"%s is served over gRPC and REST only", req.Path), app.trace), nil
 	}
 
 	// handle gRPC routes first rather than calling splitPath because '/' characters
@@ -1084,6 +1090,15 @@ func handleQueryApp(app *BaseApp, path []string, req *abci.RequestQuery) *abci.R
 }
 
 func handleQueryStore(app *BaseApp, path []string, req abci.RequestQuery) *abci.ResponseQuery {
+	// store/<name>/subspace returns every key under a prefix from the live
+	// store, with no gas meter, built in memory, under the ABCI lock shared
+	// with consensus. Nothing in Gonka uses it, so it is not served at all.
+	// Use the module's gRPC queries, which are paginated and gas-metered.
+	if len(path) >= 3 && path[2] == "subspace" {
+		return sdkerrors.QueryResult(errorsmod.Wrap(sdkerrors.ErrUnknownRequest,
+			"store subspace queries are not supported"), app.trace)
+	}
+
 	// "/store" prefix for store queries
 	queryable, ok := app.cms.(storetypes.Queryable)
 	if !ok {
@@ -1136,6 +1151,18 @@ func handleQueryP2P(app *BaseApp, path []string) *abci.ResponseQuery {
 	}
 
 	return resp
+}
+
+// cometBFTSearchMethods are tx service methods that search the CometBFT tx
+// index or decode every tx of a block through CometBFT RPC. An ABCI query runs
+// under CometBFT's lock on the application connection, which consensus shares,
+// so these are served over gRPC and REST only. Single-object lookups stay
+// available over ABCI because clients call them that way when gRPC is
+// unreachable: GetTx (one tx by hash plus its header) and the tendermint
+// service (one block, one validator set; SDK client, CLI, testutil/network).
+var cometBFTSearchMethods = map[string]struct{}{
+	"/cosmos.tx.v1beta1.Service/GetTxsEvent":     {},
+	"/cosmos.tx.v1beta1.Service/GetBlockWithTxs": {},
 }
 
 // SplitABCIQueryPath splits a string path using the delimiter '/'.

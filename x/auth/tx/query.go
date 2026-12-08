@@ -23,6 +23,12 @@ import (
 // Note, if an empty orderBy is provided, the default behavior is ascending. If
 // negative values are provided for page or limit, defaults will be used.
 func QueryTxsByEvents(clientCtx client.Context, page, limit int, query, orderBy string) (*sdk.SearchTxsResult, error) {
+	return QueryTxsByEventsWithContext(context.Background(), clientCtx, page, limit, query, orderBy)
+}
+
+// QueryTxsByEventsWithContext is QueryTxsByEvents bound to ctx: the search and
+// the block time lookups stop when ctx is done.
+func QueryTxsByEventsWithContext(ctx context.Context, clientCtx client.Context, page, limit int, query, orderBy string) (*sdk.SearchTxsResult, error) {
 	if len(query) == 0 {
 		return nil, errors.New("query cannot be empty")
 	}
@@ -42,17 +48,17 @@ func QueryTxsByEvents(clientCtx client.Context, page, limit int, query, orderBy 
 		return nil, err
 	}
 
-	resTxs, err := node.TxSearch(context.Background(), query, false, &page, &limit, orderBy)
+	resTxs, err := node.TxSearch(ctx, query, false, &page, &limit, orderBy)
 	if err != nil {
 		return nil, fmt.Errorf("failed to search for txs: %w", err)
 	}
 
-	resBlocks, err := getBlocksForTxResults(clientCtx, resTxs.Txs)
+	blockTimes, err := getBlockTimesForTxResults(ctx, node, resTxs.Txs)
 	if err != nil {
 		return nil, err
 	}
 
-	txs, err := formatTxResults(clientCtx.TxConfig, resTxs.Txs, resBlocks)
+	txs, err := formatTxResults(clientCtx.TxConfig, resTxs.Txs, blockTimes)
 	if err != nil {
 		return nil, err
 	}
@@ -63,6 +69,11 @@ func QueryTxsByEvents(clientCtx client.Context, page, limit int, query, orderBy 
 // QueryTx queries for a single transaction by a hash string in hex format. An
 // error is returned if the transaction does not exist or cannot be queried.
 func QueryTx(clientCtx client.Context, hashHexStr string) (*sdk.TxResponse, error) {
+	return QueryTxWithContext(context.Background(), clientCtx, hashHexStr)
+}
+
+// QueryTxWithContext is QueryTx bound to ctx.
+func QueryTxWithContext(ctx context.Context, clientCtx client.Context, hashHexStr string) (*sdk.TxResponse, error) {
 	hash, err := hex.DecodeString(hashHexStr)
 	if err != nil {
 		return nil, err
@@ -73,19 +84,19 @@ func QueryTx(clientCtx client.Context, hashHexStr string) (*sdk.TxResponse, erro
 		return nil, err
 	}
 
-	// TODO: this may not always need to be proven
-	// https://github.com/cosmos/cosmos-sdk/issues/6807
-	resTx, err := node.Tx(context.Background(), hash, true)
+	// The response carries no proof, and prove=true makes CometBFT load the
+	// whole block (https://github.com/cosmos/cosmos-sdk/issues/6807).
+	resTx, err := node.Tx(ctx, hash, false)
 	if err != nil {
 		return nil, err
 	}
 
-	resBlocks, err := getBlocksForTxResults(clientCtx, []*coretypes.ResultTx{resTx})
+	blockTimes, err := getBlockTimesForTxResults(ctx, node, []*coretypes.ResultTx{resTx})
 	if err != nil {
 		return nil, err
 	}
 
-	out, err := mkTxResult(clientCtx.TxConfig, resTx, resBlocks[resTx.Height])
+	out, err := mkTxResult(clientCtx.TxConfig, resTx, blockTimes[resTx.Height])
 	if err != nil {
 		return out, err
 	}
@@ -94,11 +105,11 @@ func QueryTx(clientCtx client.Context, hashHexStr string) (*sdk.TxResponse, erro
 }
 
 // formatTxResults parses the indexed txs into a slice of TxResponse objects.
-func formatTxResults(txConfig client.TxConfig, resTxs []*coretypes.ResultTx, resBlocks map[int64]*coretypes.ResultBlock) ([]*sdk.TxResponse, error) {
+func formatTxResults(txConfig client.TxConfig, resTxs []*coretypes.ResultTx, blockTimes map[int64]string) ([]*sdk.TxResponse, error) {
 	var err error
 	out := make([]*sdk.TxResponse, len(resTxs))
 	for i := range resTxs {
-		out[i], err = mkTxResult(txConfig, resTxs[i], resBlocks[resTxs[i].Height])
+		out[i], err = mkTxResult(txConfig, resTxs[i], blockTimes[resTxs[i].Height])
 		if err != nil {
 			return nil, err
 		}
@@ -107,29 +118,56 @@ func formatTxResults(txConfig client.TxConfig, resTxs []*coretypes.ResultTx, res
 	return out, nil
 }
 
-func getBlocksForTxResults(clientCtx client.Context, resTxs []*coretypes.ResultTx) (map[int64]*coretypes.ResultBlock, error) {
-	node, err := clientCtx.GetNode()
-	if err != nil {
-		return nil, err
-	}
-
-	resBlocks := make(map[int64]*coretypes.ResultBlock)
-
-	for _, resTx := range resTxs {
-		if _, ok := resBlocks[resTx.Height]; !ok {
-			resBlock, err := node.Block(context.Background(), &resTx.Height)
-			if err != nil {
-				return nil, err
-			}
-
-			resBlocks[resTx.Height] = resBlock
-		}
-	}
-
-	return resBlocks, nil
+// headerClient is implemented by the CometBFT local and HTTP clients. A header
+// carries the block time without loading the block's transactions.
+type headerClient interface {
+	Header(ctx context.Context, height *int64) (*coretypes.ResultHeader, error)
 }
 
-func mkTxResult(txConfig client.TxConfig, resTx *coretypes.ResultTx, resBlock *coretypes.ResultBlock) (*sdk.TxResponse, error) {
+// getBlockTimesForTxResults returns the RFC 3339 block time for every height in
+// resTxs, reading headers rather than full blocks when the node supports it.
+func getBlockTimesForTxResults(ctx context.Context, node client.CometRPC, resTxs []*coretypes.ResultTx) (map[int64]string, error) {
+	blockTimes := make(map[int64]string)
+	for _, resTx := range resTxs {
+		if _, ok := blockTimes[resTx.Height]; ok {
+			continue
+		}
+		t, err := blockTime(ctx, node, resTx.Height)
+		if err != nil {
+			return nil, err
+		}
+		blockTimes[resTx.Height] = t.Format(time.RFC3339)
+	}
+
+	return blockTimes, nil
+}
+
+func blockTime(ctx context.Context, node client.CometRPC, height int64) (time.Time, error) {
+	if err := ctx.Err(); err != nil {
+		return time.Time{}, err
+	}
+	if hc, ok := node.(headerClient); ok {
+		res, err := hc.Header(ctx, &height)
+		if err != nil {
+			return time.Time{}, err
+		}
+		if res == nil || res.Header == nil {
+			return time.Time{}, fmt.Errorf("block header at height %d is not available", height)
+		}
+		return res.Header.Time, nil
+	}
+
+	res, err := node.Block(ctx, &height)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if res == nil || res.Block == nil {
+		return time.Time{}, fmt.Errorf("block at height %d is not available", height)
+	}
+	return res.Block.Time, nil
+}
+
+func mkTxResult(txConfig client.TxConfig, resTx *coretypes.ResultTx, blockTime string) (*sdk.TxResponse, error) {
 	txb, err := txConfig.TxDecoder()(resTx.Tx)
 	if err != nil {
 		return nil, err
@@ -139,7 +177,7 @@ func mkTxResult(txConfig client.TxConfig, resTx *coretypes.ResultTx, resBlock *c
 		return nil, fmt.Errorf("expecting a type implementing intoAny, got: %T", txb)
 	}
 	any := p.AsAny()
-	return sdk.NewResponseResultTx(resTx, any, resBlock.Block.Time.Format(time.RFC3339)), nil
+	return sdk.NewResponseResultTx(resTx, any, blockTime), nil
 }
 
 // Deprecated: this interface is used only internally for scenario we are

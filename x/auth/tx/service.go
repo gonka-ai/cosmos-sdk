@@ -43,14 +43,14 @@ func NewTxServer(clientCtx client.Context, simulate baseAppSimulateFn, interface
 var _ txtypes.ServiceServer = txServer{}
 
 // GetTxsEvent implements the ServiceServer.TxsByEvents RPC method.
-func (s txServer) GetTxsEvent(_ context.Context, req *txtypes.GetTxsEventRequest) (*txtypes.GetTxsEventResponse, error) {
+func (s txServer) GetTxsEvent(ctx context.Context, req *txtypes.GetTxsEventRequest) (*txtypes.GetTxsEventResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request cannot be nil")
 	}
 
 	orderBy := parseOrderBy(req.OrderBy)
 
-	result, err := QueryTxsByEvents(s.clientCtx, int(req.Page), int(req.Limit), req.Query, orderBy)
+	result, err := QueryTxsByEventsWithContext(ctx, s.clientCtx, int(req.Page), int(req.Limit), req.Query, orderBy)
 	if err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
 	}
@@ -107,7 +107,7 @@ func (s txServer) Simulate(_ context.Context, req *txtypes.SimulateRequest) (*tx
 }
 
 // GetTx implements the ServiceServer.GetTx RPC method.
-func (s txServer) GetTx(_ context.Context, req *txtypes.GetTxRequest) (*txtypes.GetTxResponse, error) {
+func (s txServer) GetTx(ctx context.Context, req *txtypes.GetTxRequest) (*txtypes.GetTxResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request cannot be nil")
 	}
@@ -118,7 +118,7 @@ func (s txServer) GetTx(_ context.Context, req *txtypes.GetTxRequest) (*txtypes.
 
 	// TODO We should also check the proof flag in gRPC header.
 	// https://github.com/cosmos/cosmos-sdk/issues/7036.
-	result, err := QueryTx(s.clientCtx, req.Hash)
+	result, err := QueryTxWithContext(ctx, s.clientCtx, req.Hash)
 	if err != nil {
 		if strings.Contains(err.Error(), "not found") {
 			return nil, status.Errorf(codes.NotFound, "tx not found: %s", req.Hash)
@@ -152,8 +152,20 @@ func (s txServer) GetBlockWithTxs(ctx context.Context, req *txtypes.GetBlockWith
 	}
 
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
-	currentHeight := sdkCtx.BlockHeight()
+	logger := sdkCtx.Logger()
+	return s.getBlockWithTxs(ctx, req, sdkCtx.BlockHeight(), func(err error) {
+		logger.Error("failed to decode tx", "error", err)
+	})
+}
 
+// getBlockWithTxs serves GetBlockWithTxs for a node whose latest height is
+// currentHeight; logDecodeErr receives txs that fail to decode (they are skipped).
+func (s txServer) getBlockWithTxs(
+	ctx context.Context,
+	req *txtypes.GetBlockWithTxsRequest,
+	currentHeight int64,
+	logDecodeErr func(error),
+) (*txtypes.GetBlockWithTxsResponse, error) {
 	if req.Height < 1 || req.Height > currentHeight {
 		return nil, sdkerrors.ErrInvalidHeight.Wrapf("requested height %d but height must not be less than 1 "+
 			"or greater than the current height %d", req.Height, currentHeight)
@@ -200,13 +212,13 @@ func (s txServer) GetBlockWithTxs(ctx context.Context, req *txtypes.GetBlockWith
 	if req.Pagination != nil && req.Pagination.Reverse {
 		for i, count := offset, uint64(0); i > 0 && count != limit; i, count = i-1, count+1 {
 			if err = decodeTxAt(i); err != nil {
-				sdkCtx.Logger().Error("failed to decode tx", "error", err)
+				logDecodeErr(err)
 			}
 		}
 	} else {
 		for i, count := offset, uint64(0); i < blockTxsLn && count != limit; i, count = i+1, count+1 {
 			if err = decodeTxAt(i); err != nil {
-				sdkCtx.Logger().Error("failed to decode tx", "error", err)
+				logDecodeErr(err)
 			}
 		}
 	}

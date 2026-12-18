@@ -9,12 +9,12 @@ import (
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 )
 
-func (s *TestSuite) TestGrantCallbacksReplacementAndDeletion() {
+func (s *TestSuite) TestGrantHookHandlersReplacementAndDeletion() {
 	ctx, grantee, granter := s.ctx, s.addrs[1], s.addrs[0]
 	copied := s.authzKeeper
 	var saves []authzkeeper.GrantSavedEvent
 	var deletes []authzkeeper.GrantDeletedEvent
-	s.authzKeeper.SetGrantCallbacks(authzkeeper.GrantCallbacks{
+	s.authzKeeper.SetGrantHookHandlers(authzkeeper.GrantHookHandlers{
 		AfterGrantSaved: func(ctx context.Context, e authzkeeper.GrantSavedEvent) error {
 			s.Require().Equal(grantee, e.Grantee)
 			s.Require().Equal(granter, e.Granter)
@@ -67,11 +67,11 @@ func (s *TestSuite) TestGrantCallbacksReplacementAndDeletion() {
 	s.Require().Len(deletes, 1)
 }
 
-func (s *TestSuite) TestGrantCallbacksSaveOnly() {
+func (s *TestSuite) TestGrantHookHandlersSaveOnly() {
 	ctx, grantee, granter := s.ctx, s.addrs[1], s.addrs[0]
 	exp := ctx.BlockTime().Add(time.Minute)
 	var saves []authzkeeper.GrantSavedEvent
-	s.authzKeeper.SetGrantCallbacks(authzkeeper.GrantCallbacks{
+	s.authzKeeper.SetGrantHookHandlers(authzkeeper.GrantHookHandlers{
 		AfterGrantSaved: func(_ context.Context, e authzkeeper.GrantSavedEvent) error {
 			saves = append(saves, e)
 			return nil
@@ -88,10 +88,10 @@ func (s *TestSuite) TestGrantCallbacksSaveOnly() {
 	s.Require().NoError(s.authzKeeper.DeleteGrant(later, grantee, granter, bankSendAuthMsgType))
 }
 
-func (s *TestSuite) TestGrantCallbacksDeleteOnly() {
+func (s *TestSuite) TestGrantHookHandlersDeleteOnly() {
 	ctx, grantee, granter := s.ctx, s.addrs[1], s.addrs[0]
 	wantErr := errors.New("delete failed")
-	s.authzKeeper.SetGrantCallbacks(authzkeeper.GrantCallbacks{
+	s.authzKeeper.SetGrantHookHandlers(authzkeeper.GrantHookHandlers{
 		AfterGrantDeleted: func(context.Context, authzkeeper.GrantDeletedEvent) error { return wantErr },
 	})
 	send := &banktypes.SendAuthorization{SpendLimit: coins10}
@@ -106,9 +106,9 @@ func (s *TestSuite) TestGrantCallbacksDeleteOnly() {
 	s.Require().Equal(send, stored)
 }
 
-func (s *TestSuite) TestGrantCallbacksSaveError() {
+func (s *TestSuite) TestGrantHookHandlersSaveError() {
 	wantErr := errors.New("save failed")
-	s.authzKeeper.SetGrantCallbacks(authzkeeper.GrantCallbacks{
+	s.authzKeeper.SetGrantHookHandlers(authzkeeper.GrantHookHandlers{
 		AfterGrantSaved: func(context.Context, authzkeeper.GrantSavedEvent) error { return wantErr },
 	})
 	cached, _ := s.ctx.CacheContext()
@@ -118,23 +118,23 @@ func (s *TestSuite) TestGrantCallbacksSaveError() {
 	s.Require().Nil(stored)
 }
 
-func (s *TestSuite) TestGrantCallbacksSingleRegistration() {
+func (s *TestSuite) TestGrantHookHandlersSingleRegistration() {
 	copied := s.authzKeeper
-	callbacks := authzkeeper.GrantCallbacks{
+	handlers := authzkeeper.GrantHookHandlers{
 		AfterGrantSaved: func(context.Context, authzkeeper.GrantSavedEvent) error { return nil },
 	}
-	s.Require().Panics(func() { copied.SetGrantCallbacks(authzkeeper.GrantCallbacks{}) })
+	s.Require().Panics(func() { copied.SetGrantHookHandlers(authzkeeper.GrantHookHandlers{}) })
 	s.Require().Panics(func() { copied.SetGrantHooks(nil) })
-	s.authzKeeper.SetGrantCallbacks(callbacks)
-	s.Require().Panics(func() { copied.SetGrantCallbacks(callbacks) })
+	s.authzKeeper.SetGrantHookHandlers(handlers)
+	s.Require().Panics(func() { copied.SetGrantHookHandlers(handlers) })
 	s.Require().Panics(func() { copied.SetGrantHooks(&grantHooks{}) })
 }
 
-func (s *TestSuite) TestGrantHooksPreventSecondCallbackRegistration() {
+func (s *TestSuite) TestGrantHooksPreventSecondHandlerRegistration() {
 	copied := s.authzKeeper
 	s.authzKeeper.SetGrantHooks(&grantHooks{})
 	s.Require().Panics(func() {
-		copied.SetGrantCallbacks(authzkeeper.GrantCallbacks{
+		copied.SetGrantHookHandlers(authzkeeper.GrantHookHandlers{
 			AfterGrantDeleted: func(context.Context, authzkeeper.GrantDeletedEvent) error { return nil },
 		})
 	})

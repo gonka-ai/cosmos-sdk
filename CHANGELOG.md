@@ -44,7 +44,7 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ### Features
 
-* (x/authz) [#32](https://github.com/gonka-ai/cosmos-sdk/pull/32) Add optional grant callbacks that receive the previous grant on replacement or deletion and the current grant on save.
+* (x/authz) [#32](https://github.com/gonka-ai/cosmos-sdk/pull/32) Add optional grant hook handlers that receive the previous grant on replacement or deletion and the current grant on save.
 
 ### Improvements
 
@@ -54,7 +54,7 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ### Deprecated
 
-* (x/authz) [#32](https://github.com/gonka-ai/cosmos-sdk/pull/32) Deprecate `GrantHooks` and `SetGrantHooks` in favor of `GrantCallbacks` and `SetGrantCallbacks`. Existing registrations continue to work.
+* (x/authz) [#32](https://github.com/gonka-ai/cosmos-sdk/pull/32) Deprecate `GrantHooks` and `SetGrantHooks` in favor of `GrantHookHandlers` and `SetGrantHookHandlers`. Existing registrations continue to work.
 
 ## [v0.55.1](https://github.com/cosmos/cosmos-sdk/releases/tag/v0.55.1) - 2026-11-13
 

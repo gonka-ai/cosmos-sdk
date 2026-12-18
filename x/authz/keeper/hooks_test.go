@@ -16,7 +16,7 @@ func TestNilGrantHooksSlot(t *testing.T) {
 	require.NoError(t, k.afterGrantDeleted(context.Background(), GrantDeletedEvent{}))
 	require.Panics(t, func() { k.SetGrantHooks(noopHooks{}) })
 	require.Panics(t, func() {
-		k.SetGrantCallbacks(GrantCallbacks{AfterGrantSaved: func(context.Context, GrantSavedEvent) error { return nil }})
+		k.SetGrantHookHandlers(GrantHookHandlers{AfterGrantSaved: func(context.Context, GrantSavedEvent) error { return nil }})
 	})
 }
 

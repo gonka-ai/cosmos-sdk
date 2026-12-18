@@ -27,25 +27,25 @@ type GrantDeletedEvent struct {
 	Previous   authz.Grant
 }
 
-// GrantCallbacks receives synchronous notifications after the store write and
-// the corresponding SDK event. Use keyed fields and omit unwanted callbacks.
-// Treat event data as read-only. Callback errors propagate to the caller,
+// GrantHookHandlers receives synchronous notifications after the store write and
+// the corresponding SDK event. Use keyed fields and omit unwanted handlers.
+// Treat event data as read-only. Handler errors propagate to the caller,
 // which must discard the failed context as for any failed message.
 //
 // Expiry pruning and internal authorization updates during execution do not
-// invoke callbacks. A replacement invokes only AfterGrantSaved.
-type GrantCallbacks struct {
+// invoke handlers. A replacement invokes only AfterGrantSaved.
+type GrantHookHandlers struct {
 	AfterGrantSaved   func(context.Context, GrantSavedEvent) error
 	AfterGrantDeleted func(context.Context, GrantDeletedEvent) error
 }
 
-func (c GrantCallbacks) empty() bool {
-	return c.AfterGrantSaved == nil && c.AfterGrantDeleted == nil
+func (h GrantHookHandlers) empty() bool {
+	return h.AfterGrantSaved == nil && h.AfterGrantDeleted == nil
 }
 
 // GrantHooks observes saves and deletions without the previous grant.
 //
-// Deprecated: use GrantCallbacks with SetGrantCallbacks.
+// Deprecated: use GrantHookHandlers with SetGrantHookHandlers.
 type GrantHooks interface {
 	AfterGrantSaved(ctx context.Context, grantee, granter sdk.AccAddress, msgTypeURL string, expiration *time.Time) error
 	AfterGrantDeleted(ctx context.Context, grantee, granter sdk.AccAddress, msgTypeURL string) error
@@ -53,32 +53,32 @@ type GrantHooks interface {
 
 // grantHooksSlot is shared by every copy of a keeper. ProvideModule registers
 // one copy as the message server while the app holds another.
-type grantHooksSlot struct{ callbacks GrantCallbacks }
+type grantHooksSlot struct{ handlers GrantHookHandlers }
 
-// SetGrantCallbacks installs callbacks on all copies of this keeper. Call it
+// SetGrantHookHandlers installs handlers on all copies of this keeper. Call it
 // once during initialization. An empty registration, a second registration
 // through either API or a keeper built without NewKeeper causes a panic.
-func (k Keeper) SetGrantCallbacks(callbacks GrantCallbacks) {
+func (k Keeper) SetGrantHookHandlers(handlers GrantHookHandlers) {
 	if k.grantHooks == nil {
 		panic("authz: keeper was not constructed with NewKeeper")
 	}
-	if callbacks.empty() {
-		panic("authz: empty grant callbacks")
+	if handlers.empty() {
+		panic("authz: empty grant hook handlers")
 	}
-	if !k.grantHooks.callbacks.empty() {
+	if !k.grantHooks.handlers.empty() {
 		panic("authz: grant hooks already set")
 	}
-	k.grantHooks.callbacks = callbacks
+	k.grantHooks.handlers = handlers
 }
 
 // SetGrantHooks installs the legacy hooks on every copy of this keeper.
 //
-// Deprecated: use SetGrantCallbacks.
+// Deprecated: use SetGrantHookHandlers.
 func (k Keeper) SetGrantHooks(h GrantHooks) {
 	if h == nil {
 		panic("authz: nil grant hooks")
 	}
-	k.SetGrantCallbacks(GrantCallbacks{
+	k.SetGrantHookHandlers(GrantHookHandlers{
 		AfterGrantSaved: func(ctx context.Context, e GrantSavedEvent) error {
 			return h.AfterGrantSaved(ctx, e.Grantee, e.Granter, e.MsgTypeURL, e.Current.Expiration)
 		},
@@ -89,15 +89,15 @@ func (k Keeper) SetGrantHooks(h GrantHooks) {
 }
 
 func (k Keeper) afterGrantSaved(ctx context.Context, event GrantSavedEvent) error {
-	if k.grantHooks == nil || k.grantHooks.callbacks.AfterGrantSaved == nil {
+	if k.grantHooks == nil || k.grantHooks.handlers.AfterGrantSaved == nil {
 		return nil
 	}
-	return k.grantHooks.callbacks.AfterGrantSaved(ctx, event)
+	return k.grantHooks.handlers.AfterGrantSaved(ctx, event)
 }
 
 func (k Keeper) afterGrantDeleted(ctx context.Context, event GrantDeletedEvent) error {
-	if k.grantHooks == nil || k.grantHooks.callbacks.AfterGrantDeleted == nil {
+	if k.grantHooks == nil || k.grantHooks.handlers.AfterGrantDeleted == nil {
 		return nil
 	}
-	return k.grantHooks.callbacks.AfterGrantDeleted(ctx, event)
+	return k.grantHooks.handlers.AfterGrantDeleted(ctx, event)
 }

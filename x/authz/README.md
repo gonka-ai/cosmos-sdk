@@ -23,7 +23,7 @@ granting arbitrary privileges from one account (the granter) to another account 
     * [MsgRevoke](#msgrevoke)
     * [MsgExec](#msgexec)
 * [Events](#events)
-* [Grant callbacks](#grant-callbacks)
+* [Grant hook handlers](#grant-hook-handlers)
 * [Client](#client)
     * [CLI](#cli)
     * [gRPC](#grpc)
@@ -186,16 +186,16 @@ The message handling should fail if:
 
 The authz module emits proto events defined in [the Protobuf reference](https://buf.build/cosmos/cosmos-sdk/docs/main/cosmos.authz.v1beta1#cosmos.authz.v1beta1.EventGrant).
 
-## Grant callbacks
+## Grant hook handlers
 
-An application can maintain a local index of grants by registering callbacks
-once during keeper initialization. Use keyed fields to select the callbacks
+An application can maintain a local index of grants by registering hook handlers
+once during keeper initialization. Use keyed fields to select the handlers
 you need. For example, an index that tracks changes to existing grants can
 subscribe to saves alone.
 
 ```go
 // authzkeeper is github.com/cosmos/cosmos-sdk/x/authz/keeper.
-app.AuthzKeeper.SetGrantCallbacks(authzkeeper.GrantCallbacks{
+app.AuthzKeeper.SetGrantHookHandlers(authzkeeper.GrantHookHandlers{
     AfterGrantSaved: func(ctx context.Context, e authzkeeper.GrantSavedEvent) error {
         if e.Previous == nil {
             return nil
@@ -210,16 +210,16 @@ app.AuthzKeeper.SetGrantCallbacks(authzkeeper.GrantCallbacks{
 has not yet removed it. A nil expiration means the grant has no time limit.
 `DeleteGrant` calls `AfterGrantDeleted` with the removed grant in `Previous`.
 Expiry pruning and internal updates such as spending part of a send allowance
-do not trigger callbacks.
+do not trigger grant hooks.
 
-Callbacks run synchronously after the keeper updates the store and emits the
+Handlers run synchronously after the keeper updates the store and emits the
 SDK event. Treat the event data as read-only and use the supplied context for
-state changes. If a callback returns an error, the keeper propagates it and
+state changes. If a handler returns an error, the keeper propagates it and
 the caller must discard the failed context.
 
 Existing `SetGrantHooks` registrations still work. Both APIs share a single
 registration across copies of the keeper. To migrate, replace the old
-registration with `SetGrantCallbacks` and read the new expiration from
+registration with `SetGrantHookHandlers` and read the new expiration from
 `e.Current.Expiration`.
 
 ## Client

@@ -203,10 +203,8 @@ func (k Keeper) SaveGrant(ctx context.Context, grantee, granter sdk.AccAddress, 
 		return err
 	}
 
-	var oldExp *time.Time
-	if oldGrant, found := k.getGrant(ctx, skey); found {
-		oldExp = oldGrant.Expiration
-	}
+	oldGrant, found := k.getGrant(ctx, skey)
+	oldExp := oldGrant.Expiration
 
 	if oldExp != nil && (expiration == nil || !oldExp.Equal(*expiration)) {
 		if err = k.removeFromGrantQueue(ctx, skey, granter, grantee, *oldExp); err != nil {
@@ -238,7 +236,16 @@ func (k Keeper) SaveGrant(ctx context.Context, grantee, granter sdk.AccAddress, 
 	}); err != nil {
 		return err
 	}
-	return k.afterGrantSaved(ctx, grantee, granter, authorization.MsgTypeURL(), expiration)
+	event := GrantSavedEvent{
+		Grantee:    grantee,
+		Granter:    granter,
+		MsgTypeURL: msgType,
+		Current:    grant,
+	}
+	if found {
+		event.Previous = &oldGrant
+	}
+	return k.afterGrantSaved(ctx, event)
 }
 
 // DeleteGrant revokes any authorization for the provided message type granted to the grantee
@@ -271,7 +278,12 @@ func (k Keeper) DeleteGrant(ctx context.Context, grantee, granter sdk.AccAddress
 	}); err != nil {
 		return err
 	}
-	return k.afterGrantDeleted(ctx, grantee, granter, msgType)
+	return k.afterGrantDeleted(ctx, GrantDeletedEvent{
+		Grantee:    grantee,
+		Granter:    granter,
+		MsgTypeURL: msgType,
+		Previous:   grant,
+	})
 }
 
 // GetAuthorizations Returns list of `Authorizations` granted to the grantee by the granter.

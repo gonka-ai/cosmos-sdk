@@ -110,6 +110,13 @@ func (spkd SetPubKeyDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate b
 		if acc.GetPubKey() != nil {
 			continue
 		}
+		// The key is about to be stored. A simulation stores nothing, and
+		// clients simulate with an empty key, so it is not checked there.
+		if !simulate {
+			if err := checkStorablePubKey(pk); err != nil {
+				return ctx, err
+			}
+		}
 		err = acc.SetPubKey(pk)
 		if err != nil {
 			return ctx, errorsmod.Wrap(sdkerrors.ErrInvalidPubKey, err.Error())

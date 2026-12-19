@@ -250,9 +250,22 @@ type SigVerificationDecorator struct {
 	signModeHandler      *txsigning.HandlerMap
 	maxTxTimeoutDuration time.Duration
 	unorderedTxGasCost   uint64
+	// maxAminoJSONSignedBytes is the limit on the body and the fee of a
+	// transaction that has a SIGN_MODE_LEGACY_AMINO_JSON signature.
+	maxAminoJSONSignedBytes int
 }
 
 type SigVerificationDecoratorOption func(svd *SigVerificationDecorator)
+
+// WithMaxAminoJSONSignedBytes sets the largest body and fee, in bytes, that a
+// transaction with a SIGN_MODE_LEGACY_AMINO_JSON signature may have. A value of
+// zero or less removes the limit. The limit decides which transactions are
+// valid, so every node of a chain must run with the same value.
+func WithMaxAminoJSONSignedBytes(maxBytes int) SigVerificationDecoratorOption {
+	return func(svd *SigVerificationDecorator) {
+		svd.maxAminoJSONSignedBytes = maxBytes
+	}
+}
 
 // WithMaxUnorderedTxTimeoutDuration sets the maximum TTL a transaction can define for unordered transactions.
 func WithMaxUnorderedTxTimeoutDuration(duration time.Duration) SigVerificationDecoratorOption {
@@ -283,10 +296,11 @@ const (
 
 func NewSigVerificationDecorator(ak AccountKeeper, signModeHandler *txsigning.HandlerMap, opts ...SigVerificationDecoratorOption) SigVerificationDecorator {
 	svd := SigVerificationDecorator{
-		ak:                   ak,
-		signModeHandler:      signModeHandler,
-		maxTxTimeoutDuration: DefaultMaxTimeoutDuration,
-		unorderedTxGasCost:   DefaultUnorderedTxGasCost,
+		ak:                      ak,
+		signModeHandler:         signModeHandler,
+		maxTxTimeoutDuration:    DefaultMaxTimeoutDuration,
+		unorderedTxGasCost:      DefaultUnorderedTxGasCost,
+		maxAminoJSONSignedBytes: DefaultMaxAminoJSONSignedBytes,
 	}
 
 	for _, opt := range opts {
@@ -346,6 +360,12 @@ func (svd SigVerificationDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simul
 	// check that signer length and signature length are the same
 	if len(sigs) != len(signers) {
 		return ctx, errorsmod.Wrapf(sdkerrors.ErrUnauthorized, "invalid number of signer;  expected: %d, got %d", len(signers), len(sigs))
+	}
+
+	// The size of what is rendered for the Amino JSON sign bytes is limited
+	// before any signature is verified.
+	if err := checkAminoJSONSignedSize(tx, sigs, svd.maxAminoJSONSignedBytes); err != nil {
+		return ctx, err
 	}
 
 	// In normal transactions, each signer has a sequence value. In unordered transactions, the nonce value is at the tx body level,
